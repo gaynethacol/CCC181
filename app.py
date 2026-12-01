@@ -30,6 +30,10 @@ app.config["SQLALCHEMY_ECHO"] = False
 db.init_app(app)
 migrate = Migrate(app, db)
 
+# WEEK 6 — PART 7: API BLUEPRINT
+from api import api
+app.register_blueprint(api)
+
 APPLICATION_SERVICE_ID = 1
 CARD_COLLECTION_SERVICE_ID = 2
 

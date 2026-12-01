@@ -55,3 +55,36 @@ SERVICES_TODAY = text("""
 def services_today():
     """Return today's ticket totals, including services with zero tickets."""
     return db.session.execute(SERVICES_TODAY).mappings().all()
+
+def queue_position(ticket_id):
+    """Return a ticket's position and whether it is still in line."""
+    result = db.session.execute(
+        text("""
+            SELECT
+                t.status,
+                CASE
+                    WHEN t.status = 'waiting' THEN (
+                        SELECT COUNT(*) + 1
+                        FROM tickets AS earlier
+                        WHERE earlier.service_id = t.service_id
+                          AND earlier.status = 'waiting'
+                          AND (
+                              earlier.queued_at < t.queued_at
+                              OR (
+                                  earlier.queued_at = t.queued_at
+                                  AND earlier.id <= t.id
+                              )
+                          )
+                    )
+                    ELSE NULL
+                END AS position
+            FROM tickets AS t
+            WHERE t.id = :ticket_id
+        """),
+        {"ticket_id": ticket_id},
+    ).mappings().first()
+
+    if result is None:
+        return None, False
+
+    return result["position"], result["status"] in ("waiting", "called")
