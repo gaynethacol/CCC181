@@ -275,6 +275,8 @@ def create_ticket():
 
 
 # WEEK 6 — PART 8B: UPDATE TICKET STATUS
+# Planned endpoint plus original backward-compatible endpoint.
+@api.patch("/tickets/<int:ticket_id>/status")
 @api.patch("/tickets/<int:ticket_id>")
 def update_ticket(ticket_id):
     """Update a ticket status using the permitted queue transitions."""
@@ -377,6 +379,8 @@ def delete_ticket(ticket_id):
 
 
 # WEEK 6 — PART 8C: CALL NEXT
+# Planned endpoint plus original backward-compatible endpoint.
+@api.post("/queues/<int:service_id>/call-next")
 @api.post("/services/<int:service_id>/call-next")
 def api_call_next(service_id):
     """Call the first waiting ticket in a service queue."""
