@@ -181,3 +181,55 @@ The `NULL` average waiting times are expected because no ticket had been called 
 - Waiting Long is displayed conditionally when the SQL expression evaluates to true.
 
 **Evidence:** Add the Reports page screenshot to `evidence/DB-03-reports.png`.
+
+## DB-04: Concurrency-Safe Call Next
+
+### Objective
+
+Prevent concurrent staff requests from selecting the same waiting ticket.
+
+### Implementation
+
+The Call Next operation uses PostgreSQL row-level locking through SQLAlchemy's `with_for_update(skip_locked=True)`.
+
+The implementation:
+1. Locks the selected service row to serialize Call Next operations within that service.
+2. Checks whether a ticket is already called.
+3. Selects the earliest waiting ticket using `queued_at` and `id`.
+4. Uses `FOR UPDATE SKIP LOCKED` to skip tickets locked by another transaction.
+5. Changes the selected ticket status to `called` and records its call timestamp.
+
+### Concurrency Test
+
+Two independent PostgreSQL transactions were used.
+
+| Test | Result |
+|---|---|
+| Transaction A locks ticket #7 | Passed |
+| Transaction B skips locked ticket #7 | Passed |
+| Temporary ticket #8 created | Passed |
+| Transaction B selects ticket #8 | Passed |
+| Both transactions rolled back | Passed |
+| Temporary ticket #8 deleted | Passed |
+
+### Application Test
+
+A temporary service (#3) and ticket (#9) were created to test the actual Flask Call Next route.
+
+| Check | Result |
+|---|---|
+| Initial ticket status | waiting |
+| Call Next route | Successful |
+| Final ticket status | called |
+| Called timestamp recorded | Yes |
+| Temporary ticket and service removed | Yes |
+
+### Evidence
+
+- `docs/week6/evidence/DB-04-concurrency.1.png`
+- `docs/week6/evidence/DB-04-concurrency.2.png`
+- `docs/week6/evidence/DB-04-call-next.png`
+
+### Result
+
+The PostgreSQL locking behavior and the Flask Call Next operation were successfully tested. Temporary test records were removed after verification.
