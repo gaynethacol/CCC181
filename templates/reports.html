@@ -1,0 +1,107 @@
+
+{% extends "base.html" %}
+
+{% block title %}LicenseQ Reports{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">Staff Reports</h1>
+
+<p class="text-body-secondary">
+  Daily ticket outcomes and today's service performance.
+  All dates use Philippine time.
+</p>
+
+<p>
+  <a href="{{ url_for('staff_dashboard') }}"
+     class="btn btn-outline-primary">
+    Back to Staff Dashboard
+  </a>
+</p>
+
+<hr>
+
+<h2 class="h5 mt-4">Daily Summary</h2>
+
+<p class="small text-body-secondary">
+  Ticket activity for the last seven recorded days.
+</p>
+
+{% if days %}
+<div class="table-responsive">
+  <table class="table table-bordered table-striped align-middle">
+    <caption>Daily ticket totals and served percentage.</caption>
+    <thead>
+      <tr>
+        <th scope="col">Date</th>
+        <th scope="col">Joined</th>
+        <th scope="col">Served</th>
+        <th scope="col">No-show</th>
+        <th scope="col">Left</th>
+        <th scope="col">Served %</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for day in days %}
+      <tr>
+        <th scope="row">{{ day.day.strftime("%b %d, %Y") }}</th>
+        <td>{{ day.joined }}</td>
+        <td>{{ day.served }}</td>
+        <td>{{ day.no_show }}</td>
+        <td>{{ day.left_queue }}</td>
+        <td>{{ day.served_pct }}%</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="alert alert-info">
+  No ticket activity has been recorded yet.
+</div>
+{% endif %}
+
+<hr>
+
+<h2 class="h5 mt-4">Today's Summary by Service</h2>
+
+<p class="small text-body-secondary">
+  Ticket totals and average time from joining the queue to being called.
+</p>
+
+{% if services %}
+<div class="table-responsive">
+  <table class="table table-bordered table-striped align-middle">
+    <caption>
+      Today's ticket totals and average waiting time per service.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Service</th>
+        <th scope="col">Tickets</th>
+        <th scope="col">Average Wait</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for service in services %}
+      <tr>
+        <th scope="row">{{ service.name }}</th>
+        <td>{{ service.tickets }}</td>
+        <td>
+          {% if service.avg_wait is not none %}
+            {{ (service.avg_wait.total_seconds() / 60)|round(1) }} min
+          {% else %}
+            —
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="alert alert-info">
+  No services are available to report.
+</div>
+{% endif %}
+
+{% endblock %}

@@ -1,3 +1,4 @@
+
 {% extends "base.html" %}
 
 {% block title %}LicenseQ Staff{% endblock %}
@@ -9,10 +10,15 @@
   Student prototype: staff login is not implemented yet.
 </p>
 
-<p>
+<p class="d-flex flex-wrap gap-2">
   <a class="btn btn-outline-primary"
      href="{{ url_for('manage_services') }}">
     Manage services
+  </a>
+
+  <a class="btn btn-outline-primary"
+     href="{{ url_for('staff_reports') }}">
+    View Reports
   </a>
 </p>
 
@@ -89,14 +95,20 @@
           </a>
         </th>
 
-        <td>{{ item.user.name }}</td>
-        <td>{{ item.service.name }}</td>
+        <td>{{ item.user_name }}</td>
+        <td>{{ item.service_name }}</td>
         <td>{{ item.created_at|manila_time }}</td>
 
         <td>
           <span class="badge {{ 'text-bg-warning' if item.status == 'waiting' else 'text-bg-primary' }}">
             {{ item.status|capitalize }}
           </span>
+
+          {% if item.waiting_long %}
+          <span class="badge text-bg-danger">
+            Waiting Long
+          </span>
+          {% endif %}
         </td>
 
         <td style="min-width: 240px;">

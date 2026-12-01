@@ -1,3 +1,4 @@
+
 """LicenseQ: a driver's licensing queue prototype."""
 
 import os
@@ -10,11 +11,11 @@ from flask import (
     render_template, request, url_for,
 )
 from flask_migrate import Migrate
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload
 
 from models import db, User, Service, Ticket
+from queries import daily_summary, services_today
 
 
 load_dotenv()
@@ -24,6 +25,9 @@ app.secret_key = "dev-only-change-me"
 
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ["DATABASE_URL"]
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+
+# WEEK 6 DB-01: SQL query logging disabled after evidence capture
+app.config["SQLALCHEMY_ECHO"] = False
 
 db.init_app(app)
 migrate = Migrate(app, db)
@@ -70,20 +74,56 @@ def selected_service(raw_value):
     return service_id
 
 
+# ============================================================
+# WEEK 6 — DB-02: QUEUE POSITION USING ROW_NUMBER()
+# ============================================================
+
 def people_ahead(current):
-    return db.session.scalar(
-        select(func.count(Ticket.id)).where(
-            Ticket.service_id == current.service_id,
-            Ticket.status == "waiting",
-            or_(
-                Ticket.queued_at < current.queued_at,
-                and_(
-                    Ticket.queued_at == current.queued_at,
-                    Ticket.id < current.id,
-                ),
-            ),
+    query = text("""
+        WITH queue_positions AS (
+            SELECT
+                id,
+                service_id,
+                ROW_NUMBER() OVER (
+                    PARTITION BY service_id
+                    ORDER BY queued_at, id
+                ) AS queue_position
+            FROM tickets
+            WHERE status = 'waiting'
         )
-    )
+        SELECT
+            COALESCE(
+                (
+                    SELECT queue_position - 1
+                    FROM queue_positions
+                    WHERE id = :ticket_id
+                ),
+                (
+                    SELECT COUNT(*)
+                    FROM tickets
+                    WHERE service_id = :service_id
+                      AND status = 'waiting'
+                      AND (
+                          queued_at < :queued_at
+                          OR (
+                              queued_at = :queued_at
+                              AND id < :ticket_id
+                          )
+                      )
+                )
+            ) AS people_ahead
+    """)
+
+    result = db.session.execute(
+        query,
+        {
+            "ticket_id": current.id,
+            "service_id": current.service_id,
+            "queued_at": current.queued_at,
+        },
+    ).scalar_one()
+
+    return result
 
 
 def first_waiting(service_id=None):
@@ -322,32 +362,64 @@ def leave_queue(ticket_id):
     )
 
 
+# ============================================================
+# WEEK 6 — DB-01 AND DB-03: STAFF DASHBOARD
+# THREE-TABLE JOIN + SCALAR SUBQUERY
+# ============================================================
+
 @app.get("/staff")
 def staff_dashboard():
     service_id = selected_service(
         request.args.get("service_id")
     )
 
-    statement = (
-        select(Ticket)
-        .options(
-            joinedload(Ticket.user),
-            joinedload(Ticket.service),
-        )
-        .where(Ticket.status.in_(("waiting", "called")))
-    )
+    query = """
+        SELECT
+            t.id,
+            t.user_id,
+            t.service_id,
+            t.status,
+            t.created_at,
+            t.queued_at,
+
+            CASE
+                WHEN t.status = 'waiting'
+                 AND t.created_at < now() - (
+                     SELECT AVG(called_at - created_at)
+                     FROM tickets
+                     WHERE called_at IS NOT NULL
+                 )
+                THEN TRUE
+                ELSE FALSE
+            END AS waiting_long,
+
+            u.name AS user_name,
+            s.name AS service_name
+
+        FROM tickets AS t
+        INNER JOIN users AS u
+            ON u.id = t.user_id
+        INNER JOIN services AS s
+            ON s.id = t.service_id
+        WHERE t.status IN ('waiting', 'called')
+    """
+
+    params = {}
 
     if service_id is not None:
-        statement = statement.where(
-            Ticket.service_id == service_id
-        )
+        query += """
+            AND t.service_id = :service_id
+        """
+        params["service_id"] = service_id
 
-    queue = db.session.scalars(
-        statement.order_by(
-            Ticket.queued_at,
-            Ticket.id,
-        )
-    ).all()
+    query += """
+        ORDER BY t.queued_at, t.id
+    """
+
+    queue = db.session.execute(
+        text(query),
+        params
+    ).mappings().all()
 
     services = all_services()
 
@@ -365,6 +437,19 @@ def staff_dashboard():
             any(item.status == "waiting" for item in queue)
             and not any(item.status == "called" for item in queue)
         ),
+    )
+
+
+# ============================================================
+# WEEK 6 — DB-03: STAFF REPORTS
+# ============================================================
+
+@app.get("/staff/reports")
+def staff_reports():
+    return render_template(
+        "reports.html",
+        days=daily_summary(),
+        services=services_today(),
     )
 
 
