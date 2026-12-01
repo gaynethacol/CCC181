@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 
 from models import db, User, Service, Ticket
 from queries import daily_summary, services_today
+from queue_operations import prepare_call_next
 
 
 load_dotenv()
@@ -392,38 +393,34 @@ def staff_reports():
     )
 
 
-# WEEK 6 — DB-04: CONCURRENCY-SAFE CALL NEXT
+# WEEK 6 — DB-04 AND WEEK 6 PART 8C: SHARED CALL NEXT
 @app.post("/staff/call-next")
 def call_next():
     service_id = selected_service(request.form.get("service_id"))
 
-    # Serialize calls within the selected service to enforce the
-    # existing one-called-ticket-per-service rule.
-    if service_id is not None:
-        lock_service(service_id)
-    else:
-        lock_queue_changes()
+    outcome, current = prepare_call_next(service_id)
 
-    if has_called(service_id):
+    if outcome == "already_called":
         db.session.rollback()
         flash(
             "Resolve the currently called ticket first.",
             "warning",
         )
+
+    elif outcome == "empty":
+        db.session.rollback()
+        flash(
+            "No applicants are waiting in this queue.",
+            "info",
+        )
+
+    elif outcome == "not_found":
+        db.session.rollback()
+        flash("The selected queue does not exist.", "warning")
+
     else:
-        # PostgreSQL generates FOR UPDATE SKIP LOCKED here.
-        current = first_waiting_for_update(service_id)
-        if current is None:
-            db.session.rollback()
-            flash(
-                "No applicants are waiting in this queue.",
-                "info",
-            )
-        else:
-            current.status = "called"
-            current.called_at = datetime.now(timezone.utc)
-            if save_change():
-                flash(f"Calling ticket #{current.id}.", "info")
+        if save_change():
+            flash(f"Calling ticket #{current.id}.", "info")
 
     return redirect(url_for("staff_dashboard", service_id=service_id))
 

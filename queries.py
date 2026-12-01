@@ -56,8 +56,9 @@ def services_today():
     """Return today's ticket totals, including services with zero tickets."""
     return db.session.execute(SERVICES_TODAY).mappings().all()
 
+
 def queue_position(ticket_id):
-    """Return a ticket's position and whether it is still in line."""
+    """Return a ticket's position and whether it is still waiting in line."""
     result = db.session.execute(
         text("""
             SELECT
@@ -72,7 +73,7 @@ def queue_position(ticket_id):
                               earlier.queued_at < t.queued_at
                               OR (
                                   earlier.queued_at = t.queued_at
-                                  AND earlier.id <= t.id
+                                  AND earlier.id < t.id
                               )
                           )
                     )
@@ -87,4 +88,4 @@ def queue_position(ticket_id):
     if result is None:
         return None, False
 
-    return result["position"], result["status"] in ("waiting", "called")
+    return result["position"], result["status"] == "waiting"
