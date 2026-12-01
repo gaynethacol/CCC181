@@ -1,4 +1,3 @@
-
 # Week 6 — Database Queries
 
 ## DB-01: Three-Table JOIN — Staff Dashboard
@@ -180,7 +179,9 @@ The `NULL` average waiting times are expected because no ticket had been called 
 - The staff dashboard includes a Reports navigation link.
 - Waiting Long is displayed conditionally when the SQL expression evaluates to true.
 
-**Evidence:** Add the Reports page screenshot to `evidence/DB-03-reports.png`.
+**Evidence:** `evidence/DB-03-reports.png`
+
+---
 
 ## DB-04: Concurrency-Safe Call Next
 
@@ -233,3 +234,124 @@ A temporary service (#3) and ticket (#9) were created to test the actual Flask C
 ### Result
 
 The PostgreSQL locking behavior and the Flask Call Next operation were successfully tested. Temporary test records were removed after verification.
+
+---
+
+## DB-05: Query Performance Benchmarking and Index Optimization
+
+### Objective
+
+Evaluate PostgreSQL query performance using a large development-only dataset, identify an inefficient queue lookup, and optimize it using a composite index.
+
+### Test Dataset
+
+A synthetic dataset of 200,000 tickets was generated and associated with a temporary test user.
+
+The tickets were distributed across the two existing services and assigned different statuses. Their timestamps were spread across the previous 30 days.
+
+The dataset was used exclusively for benchmarking and was removed after testing.
+
+### Baseline Query
+
+The following query represents the filtering, ordering, and first-row selection used to locate the earliest waiting ticket in a service.
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
+SELECT id, user_id, service_id, status, queued_at
+FROM tickets
+WHERE service_id = 2
+  AND status = 'waiting'
+ORDER BY queued_at, id
+LIMIT 1;
+```
+
+### Baseline Performance
+
+Before optimization, PostgreSQL used the existing service ID index, followed by a Bitmap Heap Scan and a Sort operation.
+
+| Metric | Baseline Result |
+|---|---:|
+| Execution time | 12.958 ms |
+| Planning time | 0.243 ms |
+| Shared buffer hits | 2,044 |
+| Rows returned by heap scan | 20,000 |
+| Rows removed by filter | 80,001 |
+| Sort method | Top-N heapsort |
+
+The execution plan scanned tickets associated with service ID 2, filtered the waiting tickets, and sorted the resulting records by `queued_at` and `id` before returning the first row.
+
+### Index Optimization
+
+A composite index was introduced to support service filtering, status filtering, and queue ordering.
+
+**Index definition:**
+
+```sql
+CREATE INDEX ix_tickets_service_status_queue
+ON tickets (service_id, status, queued_at, id);
+```
+
+The index combines the following columns:
+
+1. `service_id` — narrows the lookup to the selected service.
+2. `status` — filters for tickets with a waiting status.
+3. `queued_at` — supports chronological queue ordering.
+4. `id` — provides a consistent tie-breaker when queue timestamps are equal.
+
+The index was also declared in the SQLAlchemy `Ticket` model and recorded through an Alembic migration.
+
+**Migration revision:** `d4e5f6a7b8c9`
+
+### Post-Optimization Performance
+
+After creating the composite index and running `ANALYZE tickets`, the same benchmark query was executed again.
+
+PostgreSQL used an Index Scan through `ix_tickets_service_status_queue`.
+
+| Metric | Optimized Result |
+|---|---:|
+| Execution time | 0.048 ms |
+| Planning time | 0.381 ms |
+| Shared buffer hits | 1 |
+| Shared buffer reads | 3 |
+| Separate sorting operation | Eliminated |
+
+The index allowed PostgreSQL to locate the first matching waiting ticket directly through the ordered composite index without performing a separate sorting operation.
+
+### Performance Comparison
+
+| Metric | Before | After |
+|---|---:|---:|
+| Execution time | 12.958 ms | 0.048 ms |
+| Planning time | 0.243 ms | 0.381 ms |
+| Query plan | Bitmap Heap Scan + Sort | Index Scan |
+| Execution buffers | 2,044 hits | 1 hit, 3 reads |
+
+The observed execution time decreased by approximately **99.63%**, equivalent to approximately 270 times faster execution in this particular benchmark.
+
+### Verification and Cleanup
+
+The following checks were completed:
+
+1. Verified the composite index definition in PostgreSQL.
+2. Confirmed that the index was declared in the SQLAlchemy `Ticket` model.
+3. Successfully applied the Alembic migration.
+4. Confirmed the migration revision was `d4e5f6a7b8c9` and reported as the current head.
+5. Successfully compiled `app.py`, `models.py`, and `queries.py`.
+6. Deleted all 200,000 synthetic tickets and the temporary test user.
+7. Verified that no synthetic tickets or test-user records remained.
+
+### Evidence
+
+- `docs/week6/evidence/DB-05-before-index.png`
+- `docs/week6/evidence/DB-05-after-index.png`
+
+### Result
+
+The composite index improved the measured queue lookup by allowing PostgreSQL to use an ordered index scan instead of scanning and sorting a larger set of service records.
+
+The benchmark demonstrates the benefit of designing indexes around the filtering and ordering requirements of frequently executed queries.
+
+The recorded performance improvement represents the observed test environment and dataset. It should not be interpreted as a guaranteed production performance improvement.
+
+**Testing limitation:** This benchmark evaluates the filtering, ordering, and first-row selection portion of the queue lookup. It is not a full benchmark of concurrent transactions or `FOR UPDATE SKIP LOCKED`.
