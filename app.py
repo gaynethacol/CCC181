@@ -1,3 +1,4 @@
+
 """LicenseQ: a driver's licensing queue prototype."""
 
 import os
@@ -10,11 +11,12 @@ from flask import (
     render_template, request, url_for,
 )
 from flask_migrate import Migrate
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload
 
 from models import db, User, Service, Ticket
+from queries import daily_summary, services_today
+from queue_operations import prepare_call_next
 
 
 load_dotenv()
@@ -24,9 +26,14 @@ app.secret_key = "dev-only-change-me"
 
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ["DATABASE_URL"]
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SQLALCHEMY_ECHO"] = False
 
 db.init_app(app)
 migrate = Migrate(app, db)
+
+# WEEK 6 — PART 7: API BLUEPRINT
+from api import api
+app.register_blueprint(api)
 
 APPLICATION_SERVICE_ID = 1
 CARD_COLLECTION_SERVICE_ID = 2
@@ -36,7 +43,6 @@ CARD_COLLECTION_SERVICE_ID = 2
 def manila_time(value):
     if value is None:
         return "—"
-
     return value.astimezone(
         ZoneInfo("Asia/Manila")
     ).strftime("%b %d, %Y · %I:%M %p")
@@ -44,10 +50,8 @@ def manila_time(value):
 
 def all_services(active_only=False):
     statement = select(Service).order_by(Service.id)
-
     if active_only:
         statement = statement.where(Service.active.is_(True))
-
     return db.session.scalars(statement).all()
 
 
@@ -58,71 +62,105 @@ def find_ticket(ticket_id):
 def selected_service(raw_value):
     if raw_value in (None, ""):
         return None
-
     try:
         service_id = int(raw_value)
     except (TypeError, ValueError):
         abort(400)
-
     if db.session.get(Service, service_id) is None:
         abort(400)
-
     return service_id
 
 
+# WEEK 6 — DB-02: QUEUE POSITION USING ROW_NUMBER()
 def people_ahead(current):
-    return db.session.scalar(
-        select(func.count(Ticket.id)).where(
-            Ticket.service_id == current.service_id,
-            Ticket.status == "waiting",
-            or_(
-                Ticket.queued_at < current.queued_at,
-                and_(
-                    Ticket.queued_at == current.queued_at,
-                    Ticket.id < current.id,
-                ),
-            ),
+    query = text("""
+        WITH queue_positions AS (
+            SELECT
+                id,
+                service_id,
+                ROW_NUMBER() OVER (
+                    PARTITION BY service_id
+                    ORDER BY queued_at, id
+                ) AS queue_position
+            FROM tickets
+            WHERE status = 'waiting'
         )
-    )
+        SELECT
+            COALESCE(
+                (
+                    SELECT queue_position - 1
+                    FROM queue_positions
+                    WHERE id = :ticket_id
+                ),
+                (
+                    SELECT COUNT(*)
+                    FROM tickets
+                    WHERE service_id = :service_id
+                      AND status = 'waiting'
+                      AND (
+                          queued_at < :queued_at
+                          OR (
+                              queued_at = :queued_at
+                              AND id < :ticket_id
+                          )
+                      )
+                )
+            ) AS people_ahead
+    """)
+    result = db.session.execute(
+        query,
+        {
+            "ticket_id": current.id,
+            "service_id": current.service_id,
+            "queued_at": current.queued_at,
+        },
+    ).scalar_one()
+    return result
 
 
 def first_waiting(service_id=None):
-    statement = select(Ticket).where(
-        Ticket.status == "waiting"
+    statement = select(Ticket).where(Ticket.status == "waiting")
+    if service_id is not None:
+        statement = statement.where(Ticket.service_id == service_id)
+    return db.session.scalar(
+        statement.order_by(Ticket.queued_at, Ticket.id).limit(1)
     )
 
-    if service_id is not None:
-        statement = statement.where(
-            Ticket.service_id == service_id
-        )
 
+# WEEK 6 — DB-04: CONCURRENCY-SAFE TICKET SELECTION
+def first_waiting_for_update(service_id=None):
+    """Select the first waiting ticket, skipping rows locked elsewhere."""
+    statement = select(Ticket).where(Ticket.status == "waiting")
+    if service_id is not None:
+        statement = statement.where(Ticket.service_id == service_id)
     return db.session.scalar(
-        statement.order_by(
-            Ticket.queued_at,
-            Ticket.id,
-        ).limit(1)
+        statement
+        .order_by(Ticket.queued_at, Ticket.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
     )
 
 
 def has_called(service_id=None):
-    statement = select(Ticket.id).where(
-        Ticket.status == "called"
-    )
-
+    statement = select(Ticket.id).where(Ticket.status == "called")
     if service_id is not None:
-        statement = statement.where(
-            Ticket.service_id == service_id
-        )
-
+        statement = statement.where(Ticket.service_id == service_id)
     return db.session.scalar(statement.limit(1)) is not None
 
 
 def lock_queue_changes():
     db.session.scalars(
-        select(Service)
-        .order_by(Service.id)
-        .with_for_update()
+        select(Service).order_by(Service.id).with_for_update()
     ).all()
+
+
+def lock_service(service_id):
+    """Lock one service to serialize changes within that queue."""
+    return db.session.scalar(
+        select(Service)
+        .where(Service.id == service_id)
+        .with_for_update()
+    )
 
 
 def save_change():
@@ -156,11 +194,9 @@ def join_form():
 @app.post("/join")
 def join():
     form = request.form
-
     name = form.get("name", "").strip()
     contact_number = form.get("contact_number", "").strip()
     service_id = form.get("service_id", type=int)
-
     errors = {}
 
     if not name:
@@ -178,7 +214,6 @@ def join():
             "Enter an 11-digit mobile number starting with 09."
         )
 
-    # Serialize joins to the same service before checking duplicates.
     service = (
         db.session.scalar(
             select(Service)
@@ -195,7 +230,6 @@ def join():
     if errors:
         db.session.rollback()
         flash("Please fix the highlighted fields.", "danger")
-
         return render_template(
             "join.html",
             services=all_services(active_only=True),
@@ -203,7 +237,6 @@ def join():
             errors=errors,
         ), 400
 
-    # Reopen an existing waiting or called ticket for the same details.
     existing = db.session.scalar(
         select(Ticket)
         .join(Ticket.user)
@@ -220,28 +253,19 @@ def join():
     if existing is not None:
         existing_id = existing.id
         db.session.rollback()
-
         flash(
             f"You already have an active ticket for this queue: "
             f"#{existing_id}.",
             "info",
         )
+        return redirect(url_for("ticket", ticket_id=existing_id))
 
-        return redirect(
-            url_for("ticket", ticket_id=existing_id)
-        )
-
-    applicant = User(
-        name=name,
-        contact_number=contact_number,
-    )
-
+    applicant = User(name=name, contact_number=contact_number)
     current = Ticket(
         user=applicant,
         service=service,
         status="waiting",
     )
-
     db.session.add(current)
 
     try:
@@ -252,7 +276,6 @@ def join():
             "Your ticket could not be saved. Check your details and retry.",
             "danger",
         )
-
         return render_template(
             "join.html",
             services=all_services(active_only=True),
@@ -264,16 +287,12 @@ def join():
         f"You joined the queue. Your ticket is #{current.id}.",
         "success",
     )
-
-    return redirect(
-        url_for("ticket", ticket_id=current.id)
-    )
+    return redirect(url_for("ticket", ticket_id=current.id))
 
 
 @app.get("/queue/<int:ticket_id>")
 def ticket(ticket_id):
     current = find_ticket(ticket_id)
-
     return render_template(
         "ticket.html",
         ticket=current,
@@ -285,7 +304,6 @@ def ticket(ticket_id):
 @app.get("/queue/<int:ticket_id>/status.json")
 def ticket_status(ticket_id):
     current = find_ticket(ticket_id)
-
     return {
         "status": current.status,
         "ahead": people_ahead(current),
@@ -297,68 +315,66 @@ def ticket_status(ticket_id):
 def leave_queue(ticket_id):
     lock_queue_changes()
     current = find_ticket(ticket_id)
-
     if current.status != "waiting":
         db.session.rollback()
         flash(
             "Only a waiting ticket can leave the queue.",
             "warning",
         )
-        return redirect(
-            url_for("ticket", ticket_id=ticket_id)
-        )
+        return redirect(url_for("ticket", ticket_id=ticket_id))
 
     current.status = "left"
-
     if save_change():
         flash(
             f"You left the queue. Ticket #{ticket_id} is no longer active.",
             "success",
         )
         return redirect(url_for("index"))
-
-    return redirect(
-        url_for("ticket", ticket_id=ticket_id)
-    )
+    return redirect(url_for("ticket", ticket_id=ticket_id))
 
 
+# WEEK 6 — DB-01 AND DB-03: STAFF DASHBOARD
 @app.get("/staff")
 def staff_dashboard():
-    service_id = selected_service(
-        request.args.get("service_id")
-    )
-
-    statement = (
-        select(Ticket)
-        .options(
-            joinedload(Ticket.user),
-            joinedload(Ticket.service),
-        )
-        .where(Ticket.status.in_(("waiting", "called")))
-    )
-
+    service_id = selected_service(request.args.get("service_id"))
+    query = """
+        SELECT
+            t.id,
+            t.user_id,
+            t.service_id,
+            t.status,
+            t.created_at,
+            t.queued_at,
+            CASE
+                WHEN t.status = 'waiting'
+                 AND t.created_at < now() - (
+                     SELECT AVG(called_at - created_at)
+                     FROM tickets
+                     WHERE called_at IS NOT NULL
+                 )
+                THEN TRUE
+                ELSE FALSE
+            END AS waiting_long,
+            u.name AS user_name,
+            s.name AS service_name
+        FROM tickets AS t
+        INNER JOIN users AS u ON u.id = t.user_id
+        INNER JOIN services AS s ON s.id = t.service_id
+        WHERE t.status IN ('waiting', 'called')
+    """
+    params = {}
     if service_id is not None:
-        statement = statement.where(
-            Ticket.service_id == service_id
-        )
+        query += " AND t.service_id = :service_id"
+        params["service_id"] = service_id
+    query += " ORDER BY t.queued_at, t.id"
 
-    queue = db.session.scalars(
-        statement.order_by(
-            Ticket.queued_at,
-            Ticket.id,
-        )
-    ).all()
-
+    queue = db.session.execute(text(query), params).mappings().all()
     services = all_services()
-
     return render_template(
         "staff.html",
         queue=queue,
         services=services,
-        names={
-            service.id: service.name
-            for service in services
-        },
+        names={service.id: service.name for service in services},
         selected=service_id,
         application_service_id=APPLICATION_SERVICE_ID,
         can_call=(
@@ -368,42 +384,45 @@ def staff_dashboard():
     )
 
 
-@app.post("/staff/call-next")
-def call_next():
-    service_id = selected_service(
-        request.form.get("service_id")
+@app.get("/staff/reports")
+def staff_reports():
+    return render_template(
+        "reports.html",
+        days=daily_summary(),
+        services=services_today(),
     )
 
-    lock_queue_changes()
 
-    if has_called(service_id):
+# WEEK 6 — DB-04 AND WEEK 6 PART 8C: SHARED CALL NEXT
+@app.post("/staff/call-next")
+def call_next():
+    service_id = selected_service(request.form.get("service_id"))
+
+    outcome, current = prepare_call_next(service_id)
+
+    if outcome == "already_called":
         db.session.rollback()
         flash(
             "Resolve the currently called ticket first.",
             "warning",
         )
+
+    elif outcome == "empty":
+        db.session.rollback()
+        flash(
+            "No applicants are waiting in this queue.",
+            "info",
+        )
+
+    elif outcome == "not_found":
+        db.session.rollback()
+        flash("The selected queue does not exist.", "warning")
+
     else:
-        current = first_waiting(service_id)
+        if save_change():
+            flash(f"Calling ticket #{current.id}.", "info")
 
-        if current is None:
-            db.session.rollback()
-            flash(
-                "No applicants are waiting in this queue.",
-                "info",
-            )
-        else:
-            current.status = "called"
-            current.called_at = datetime.now(timezone.utc)
-
-            if save_change():
-                flash(
-                    f"Calling ticket #{current.id}.",
-                    "info",
-                )
-
-    return redirect(
-        url_for("staff_dashboard", service_id=service_id)
-    )
+    return redirect(url_for("staff_dashboard", service_id=service_id))
 
 
 @app.post("/staff/tickets/<int:ticket_id>/<action>")
@@ -413,10 +432,7 @@ def staff_action(ticket_id, action):
     ):
         abort(404)
 
-    service_id = selected_service(
-        request.form.get("service_id")
-    )
-
+    service_id = selected_service(request.form.get("service_id"))
     lock_queue_changes()
     current = find_ticket(ticket_id)
 
@@ -436,17 +452,13 @@ def staff_action(ticket_id, action):
     if action == "call":
         if current.status != "waiting":
             return reject("This ticket has already been called.")
-
         if has_called(current.service_id):
             return reject(
                 "Resolve the called ticket in this queue first."
             )
-
         first = first_waiting(current.service_id)
-
         if first is None or first.id != current.id:
             return reject("Call the first waiting applicant first.")
-
         current.status = "called"
         current.called_at = datetime.now(timezone.utc)
         message = f"Calling ticket #{ticket_id}."
@@ -456,14 +468,9 @@ def staff_action(ticket_id, action):
             return reject(
                 "Call this applicant before updating the outcome."
             )
-
-        current.status = (
-            "served" if action == "serve" else "no-show"
-        )
-
+        current.status = "served" if action == "serve" else "no-show"
         if action == "serve":
             current.served_at = datetime.now(timezone.utc)
-
         message = f"Ticket #{ticket_id} marked {current.status}."
 
     elif action == "requeue":
@@ -471,18 +478,13 @@ def staff_action(ticket_id, action):
             return reject(
                 "Only a called applicant can be moved to the end."
             )
-
         if request.form.get("confirm") != "yes":
             return reject("Confirm the move before continuing.")
-
         current.queued_at = datetime.now(timezone.utc)
         current.called_at = None
         current.served_at = None
         current.status = "waiting"
-
-        message = (
-            f"Ticket #{ticket_id} moved to the end of its queue."
-        )
+        message = f"Ticket #{ticket_id} moved to the end of its queue."
 
     else:
         if (
@@ -492,91 +494,62 @@ def staff_action(ticket_id, action):
             return reject(
                 "Call an application-stage ticket before transferring."
             )
-
         if request.form.get("confirm") != "yes":
             return reject(
                 "Confirm eligibility before transferring."
             )
-
-        destination = db.session.get(
-            Service, CARD_COLLECTION_SERVICE_ID
-        )
-
+        destination = db.session.get(Service, CARD_COLLECTION_SERVICE_ID)
         if destination is None or not destination.active:
             return reject(
                 "The printed-card collection queue is unavailable."
             )
-
         current.service = destination
         current.queued_at = datetime.now(timezone.utc)
         current.called_at = None
         current.served_at = None
         current.status = "waiting"
-
-        message = (
-            f"Ticket #{ticket_id} transferred to card collection."
-        )
+        message = f"Ticket #{ticket_id} transferred to card collection."
 
     if save_change():
         flash(message, "info")
-
     return back()
 
 
 @app.post("/staff/tickets/<int:ticket_id>/delete")
 def delete_ticket(ticket_id):
-    service_id = selected_service(
-        request.form.get("service_id")
-    )
-
+    service_id = selected_service(request.form.get("service_id"))
     if request.form.get("confirm") != "yes":
         flash(
             "Confirm ticket deletion before continuing.",
             "warning",
         )
-        return redirect(
-            url_for("staff_dashboard", service_id=service_id)
-        )
+        return redirect(url_for("staff_dashboard", service_id=service_id))
 
     lock_queue_changes()
     current = find_ticket(ticket_id)
-
     db.session.delete(current)
-
     if save_change():
-        flash(
-            f"Ticket #{ticket_id} permanently deleted.",
-            "success",
-        )
-
-    return redirect(
-        url_for("staff_dashboard", service_id=service_id)
-    )
+        flash(f"Ticket #{ticket_id} permanently deleted.", "success")
+    return redirect(url_for("staff_dashboard", service_id=service_id))
 
 
 def service_form_values():
     name = request.form.get("name", "").strip()
     avg_minutes = request.form.get("avg_minutes", type=int)
-
     if not name or len(name) > 100:
         return None, None, "Enter a service name of 1–100 characters."
-
     if avg_minutes is None or not 1 <= avg_minutes <= 2147483647:
         return None, None, "Enter a positive whole number for minutes."
-
     return name, avg_minutes, None
 
 
 def render_services(form=None, editing=None, status=200):
     ticket_counts = dict(
         db.session.execute(
-            select(
-                Ticket.service_id,
-                func.count(Ticket.id),
-            ).group_by(Ticket.service_id)
+            select(Ticket.service_id, func.count(Ticket.id))
+            .group_by(Ticket.service_id)
         ).all()
     )
-
     return render_template(
         "services.html",
         services=all_services(),
@@ -594,34 +567,19 @@ def manage_services():
 @app.post("/staff/services")
 def create_service():
     name, avg_minutes, error = service_form_values()
-
     if error:
         flash(error, "danger")
-        return render_services(
-            form=request.form,
-            status=400,
-        )
+        return render_services(form=request.form, status=400)
 
     db.session.add(
-        Service(
-            name=name,
-            avg_minutes=avg_minutes,
-            active=True,
-        )
+        Service(name=name, avg_minutes=avg_minutes, active=True)
     )
-
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        flash(
-            "A service with that name already exists.",
-            "danger",
-        )
-        return render_services(
-            form=request.form,
-            status=409,
-        )
+        flash("A service with that name already exists.", "danger")
+        return render_services(form=request.form, status=409)
 
     flash("Service created.", "success")
     return redirect(url_for("manage_services"))
@@ -637,7 +595,6 @@ def manage_service_action(service_id, action):
 
     if action == "edit":
         name, avg_minutes, error = service_form_values()
-
         if error:
             db.session.rollback()
             flash(error, "danger")
@@ -646,14 +603,12 @@ def manage_service_action(service_id, action):
                 editing=service_id,
                 status=400,
             )
-
         service.name = name
         service.avg_minutes = avg_minutes
         message = "Service updated."
 
     elif action == "toggle":
         service.active = not service.active
-
         message = (
             "Service activated."
             if service.active
@@ -663,10 +618,7 @@ def manage_service_action(service_id, action):
     else:
         if request.form.get("confirm") != "yes":
             db.session.rollback()
-            flash(
-                "Confirm deletion before continuing.",
-                "warning",
-            )
+            flash("Confirm deletion before continuing.", "warning")
             return redirect(url_for("manage_services"))
 
         has_tickets = db.session.scalar(
@@ -674,7 +626,6 @@ def manage_service_action(service_id, action):
             .where(Ticket.service_id == service_id)
             .limit(1)
         )
-
         if has_tickets is not None:
             db.session.rollback()
             flash(
@@ -682,7 +633,6 @@ def manage_service_action(service_id, action):
                 "warning",
             )
             return redirect(url_for("manage_services"))
-
         db.session.delete(service)
         message = "Unused service deleted."
 

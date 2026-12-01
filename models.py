@@ -1,9 +1,10 @@
+
 """Database models for LicenseQ."""
 
 from datetime import datetime
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -86,6 +87,13 @@ class Ticket(db.Model):
         CheckConstraint(
             "status IN ('waiting', 'called', 'served', 'no-show', 'left')",
             name="ck_tickets_status",
+        ),
+        Index(
+            "ix_tickets_service_status_queue",
+            "service_id",
+            "status",
+            "queued_at",
+            "id",
         ),
     )
 
