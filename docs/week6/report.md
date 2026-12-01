@@ -159,9 +159,19 @@ The implementation locks queue-related service rows before processing status cha
 
 The DELETE endpoint removes a ticket and returns HTTP 204 when successful. A repeated request for a ticket that no longer exists returns HTTP 404.
 
-The API Call Next endpoint uses the shared queue-operation helper. Missing services return HTTP 404, while an already-called ticket or an empty queue returns HTTP 409.
+The API Call Next endpoint uses the shared `prepare_call_next()` queue-operation helper. Missing services return HTTP 404, while an already-called ticket or an empty queue returns HTTP 409.
 
-The successful Call Next behavior was verified through the web interface using a temporary test service and ticket. The API's missing-service behavior was also tested. A separate successful API Call Next test using an isolated temporary service and ticket remains a recommended additional verification.
+**Successful API Call Next verification:**
+
+A separate test was conducted using an isolated temporary service and waiting ticket to avoid affecting actual applicant queues.
+
+A POST request was sent to:
+
+`/api/v1/queues/4/call-next`
+
+The endpoint returned HTTP 200. The response confirmed that ticket `200016` had changed from `waiting` to `called`, had a populated `called_at` timestamp, and returned `in_line: false`.
+
+The temporary ticket, user, and service were subsequently deleted. Follow-up database queries confirmed that all three temporary records were absent.
 
 ### 3.5 Error Responses
 
@@ -185,7 +195,9 @@ API documentation is provided in:
 
 The collection contains 14 requests covering successful requests, validation failures, invalid transitions, missing resources, and routing errors.
 
-**The requests were executed and verified individually in Postman. A full Collection Runner execution was not performed.**
+The 14 collection requests were executed and verified individually in Postman. A full Collection Runner execution was not performed.
+
+The successful API Call Next test was conducted separately using PowerShell's `Invoke-WebRequest` with an isolated temporary service and ticket. It was not one of the 14 Postman collection requests.
 
 ### 4.1 Observed Test Results
 
@@ -205,12 +217,17 @@ The collection contains 14 requests covering successful requests, validation fai
 | Call Next for nonexistent service | 404 Not Found | Passed |
 | Request unknown API route | 404 Not Found | Passed |
 | Use unsupported API method | 405 Method Not Allowed | Passed |
+| Call Next with an eligible waiting ticket in an isolated test service | 200 OK | Passed (separate PowerShell test) |
 
 The tests confirmed the expected response codes and relevant response content. The ticket deletion test also confirmed that a second deletion request returned 404.
 
 ### 4.2 Test Data Cleanup
 
-Temporary records created for the performance and API tests were checked and cleaned up where applicable. The 200,000 synthetic DB-05 tickets and their dedicated test user were removed after benchmarking. The Postman-created test ticket and its associated test user were also removed after testing.
+Temporary records created for the performance and API tests were checked and cleaned up where applicable.
+
+The 200,000 synthetic DB-05 tickets and their dedicated test user were removed after benchmarking. The Postman-created test ticket and its associated test user were also removed after testing.
+
+The separate successful API Call Next test used temporary service ID `4`, user ID `15`, and ticket ID `200016`. All three records were removed, and follow-up database queries confirmed that they no longer existed.
 
 Test data was not intended to represent real LTO applicants.
 
@@ -237,10 +254,11 @@ The Week 6 implementation includes the following documentation and evidence:
 The Week 6 implementation was tested in a local development environment. The following items remain outside the scope of the completed verification:
 
 1. A full Collection Runner execution of the Postman collection.
-2. A successful API Call Next test using a separate isolated temporary service and ticket.
-3. A simultaneous HTTP-request concurrency test for competing Call Next requests.
-4. Broader repeated performance benchmarks under different cache and workload conditions.
-5. Production deployment, authentication, and authorization evaluation.
+2. A simultaneous HTTP-request concurrency test for competing Call Next requests.
+3. Broader repeated performance benchmarks under different cache and workload conditions.
+4. Production deployment, authentication, and authorization evaluation.
+
+The successful API Call Next path was verified separately using an isolated temporary service and ticket. However, the full Postman Collection Runner has not yet been executed.
 
 These limitations should be considered when interpreting the test results. They do not change the successful individual tests documented above.
 
@@ -248,6 +266,8 @@ These limitations should be considered when interpreting the test results. They 
 
 Week 6 expanded LicenseQ's database and backend functionality through relational queries, window functions, reporting, transaction-based queue handling, indexing, and REST API development.
 
-The implementation was tested incrementally using the Flask application, PostgreSQL transactions, query plans, and individual Postman requests. The observed performance test showed a substantial improvement after adding the composite queue index.
+The implementation was tested incrementally using the Flask application, PostgreSQL transactions, query plans, individual Postman requests, and a separate successful API Call Next test.
+
+The observed performance test showed a substantial improvement after adding the composite queue index.
 
 The resulting system provides a stronger foundation for the academic prototype while leaving broader concurrency, deployment, and security evaluation as future work.
