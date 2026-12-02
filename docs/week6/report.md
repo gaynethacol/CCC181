@@ -299,3 +299,30 @@ The implementation was tested incrementally using the Flask application, Postgre
 The Newman collection run completed all 14 requests with 27 assertions passed and zero failures. The observed performance test also showed a substantial improvement after adding the composite queue index.
 
 The resulting system provides a stronger foundation for the academic prototype while leaving broader concurrency, deployment, and security evaluation as future work.
+## 8. Declaration of Sources and AI Assistance
+
+### 8.1 Technical References
+
+The following official documentation resources were used as technical references for the technologies and tools involved in the LicenseQ Week 6 implementation:
+
+1. PostgreSQL Global Development Group. *PostgreSQL Documentation.* https://www.postgresql.org/docs/
+2. Pallets Projects. *Flask Documentation.* https://flask.palletsprojects.com/en/stable/
+3. Pallets Projects. *Flask-SQLAlchemy Documentation.* https://flask-sqlalchemy.readthedocs.io/en/stable/
+4. SQLAlchemy Authors. *SQLAlchemy Documentation.* https://docs.sqlalchemy.org/en/20/
+5. Postman. *Install and Run Newman.* https://learning.postman.com/docs/collections/using-newman-cli/installing-running-newman
+
+### 8.2 AI Tools Used
+
+**ChatGPT (OpenAI), powered by GPT-6**, was used as an AI-assisted learning and development tool during the Week 6 implementation.
+
+Its assistance included:
+- Explaining database queries, JOIN operations, window functions, CTEs, indexing, and transaction handling.
+- Providing guidance when troubleshooting Flask, SQLAlchemy, and PostgreSQL implementation issues.
+- Assisting with REST API validation, HTTP response handling, and endpoint testing.
+- Helping prepare and troubleshoot the Postman collection and Newman automated test execution.
+- Assisting with the organization, editing, and proofreading of the Week 6 technical report and documentation.
+- Providing guidance for Git commands, commit preparation, and GitHub tagging.
+
+AI-generated suggestions were reviewed and adapted to the existing LicenseQ project. Implementation and test results were checked through the application's development environment, database queries, Postman, Newman, and Git.
+
+The student remains responsible for understanding, explaining, and demonstrating the submitted code and implementation.
