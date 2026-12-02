@@ -195,9 +195,9 @@ API documentation is provided in:
 
 The collection contains 14 requests covering successful requests, validation failures, invalid transitions, missing resources, and routing errors.
 
-The 14 collection requests were executed and verified individually in Postman. A full Collection Runner execution was not performed.
+The collection was executed using Newman 6.2.3 against the local Flask development server. All 14 requests completed successfully, with 27 assertions passed and zero failures.
 
-The successful API Call Next test was conducted separately using PowerShell's `Invoke-WebRequest` with an isolated temporary service and ticket. It was not one of the 14 Postman collection requests.
+The successful API Call Next test was conducted separately using PowerShell's `Invoke-WebRequest` with an isolated temporary service and ticket. It was not part of the 14-request Newman collection run.
 
 ### 4.1 Observed Test Results
 
@@ -219,7 +219,7 @@ The successful API Call Next test was conducted separately using PowerShell's `I
 | Use unsupported API method | 405 Method Not Allowed | Passed |
 | Call Next with an eligible waiting ticket in an isolated test service | 200 OK | Passed (separate PowerShell test) |
 
-The tests confirmed the expected response codes and relevant response content. The ticket deletion test also confirmed that a second deletion request returned 404.
+The automated Newman run verified the expected response codes and relevant response content for all 14 collection requests. The ticket deletion test also confirmed that a second deletion request returned 404.
 
 ### 4.2 Test Data Cleanup
 
@@ -229,7 +229,35 @@ The 200,000 synthetic DB-05 tickets and their dedicated test user were removed a
 
 The separate successful API Call Next test used temporary service ID `4`, user ID `15`, and ticket ID `200016`. All three records were removed, and follow-up database queries confirmed that they no longer existed.
 
+The manual Postman test ticket `200021` and its associated test user were also deleted after the test. Follow-up database queries confirmed zero remaining records for both IDs.
+
 Test data was not intended to represent real LTO applicants.
+
+### 4.3 Automated API Testing Using Newman
+
+The LicenseQ Week 6 Postman collection was executed using Newman 6.2.3 against the local Flask development server.
+
+The automated run completed all 14 requests and executed 27 assertions. All assertions passed, with zero failed requests and zero failed test scripts.
+
+**Observed Newman results:**
+
+| Measurement | Result |
+|---|---:|
+| Iterations | 1 |
+| Requests executed | 14 |
+| Failed requests | 0 |
+| Test scripts | 14 |
+| Failed test scripts | 0 |
+| Assertions passed | 27 |
+| Failed assertions | 0 |
+| Total execution time | 1,357 ms |
+| Average response time | 13 ms |
+
+The run verified the expected HTTP response codes and response content for ticket retrieval, creation, duplicate prevention, status transitions, deletion, validation, and error handling.
+
+The successful automated run confirms that all 14 requests in the collection passed under the local development environment. It does not establish production readiness or simultaneous multi-user concurrency performance.
+
+The complete Newman test output is preserved in `docs/week6/evidence/API-NEWMAN-01.txt`.
 
 ## 5. Documentation and Evidence
 
@@ -247,27 +275,27 @@ The Week 6 implementation includes the following documentation and evidence:
 | `docs/week6/evidence/DB-04-concurrency.2.png` | Concurrency test evidence |
 | `docs/week6/evidence/DB-04-call-next.png` | Call Next evidence |
 | `docs/week6/evidence/DB-05-comparison.png` | Query-plan comparison |
+| `docs/week6/evidence/API-NEWMAN-01.txt` | Newman automated API test results |
 | `docs/week6/demo-plan.md` | Seven-minute demonstration plan |
 
 ## 6. Limitations and Recommended Follow-up
 
 The Week 6 implementation was tested in a local development environment. The following items remain outside the scope of the completed verification:
 
-1. A full Collection Runner execution of the Postman collection.
-2. A simultaneous HTTP-request concurrency test for competing Call Next requests.
-3. Broader repeated performance benchmarks under different cache and workload conditions.
-4. Production deployment, authentication, and authorization evaluation.
+1. A simultaneous HTTP-request concurrency test for competing Call Next requests.
+2. Broader repeated performance benchmarks under different cache and workload conditions.
+3. Production deployment, authentication, and authorization evaluation.
 
-The successful API Call Next path was verified separately using an isolated temporary service and ticket. However, the full Postman Collection Runner has not yet been executed.
+The successful API Call Next path was verified separately using an isolated temporary service and ticket. However, it was not part of the 14-request Newman collection run.
 
-These limitations should be considered when interpreting the test results. They do not change the successful individual tests documented above.
+These limitations should be considered when interpreting the test results. They do not change the successful individual and automated tests documented above.
 
 ## 7. Conclusion
 
 Week 6 expanded LicenseQ's database and backend functionality through relational queries, window functions, reporting, transaction-based queue handling, indexing, and REST API development.
 
-The implementation was tested incrementally using the Flask application, PostgreSQL transactions, query plans, individual Postman requests, and a separate successful API Call Next test.
+The implementation was tested incrementally using the Flask application, PostgreSQL transactions, query plans, automated Newman API testing, and a separate successful API Call Next test.
 
-The observed performance test showed a substantial improvement after adding the composite queue index.
+The Newman collection run completed all 14 requests with 27 assertions passed and zero failures. The observed performance test also showed a substantial improvement after adding the composite queue index.
 
 The resulting system provides a stronger foundation for the academic prototype while leaving broader concurrency, deployment, and security evaluation as future work.

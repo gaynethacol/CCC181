@@ -1,0 +1,44 @@
+﻿LICENSEQ WEEK 6 - NEWMAN API TEST RESULTS
+Date: December 2, 2026
+
+Test runner: Newman 6.2.3
+Collection: LicenseQ Week 6 API
+Base URL: http://127.0.0.1:5000
+
+SUMMARY
+----------------------------------------
+Iterations:          1
+Requests executed:  14
+Failed requests:     0
+Test scripts:       14
+Failed scripts:      0
+Assertions passed: 27
+Failed assertions:  0
+Total duration:     1357 ms
+Average response:    13 ms
+
+REQUEST RESULTS
+----------------------------------------
+01. GET Active Services                 - PASS (200)
+02. GET Waiting Tickets                 - PASS (200)
+03. POST Create Test Ticket             - PASS (201)
+04. GET Created Ticket                  - PASS (200)
+05. POST Duplicate Ticket               - PASS (409 expected)
+06. PATCH Invalid Transition             - PASS (409 expected)
+07. PATCH Waiting Ticket to Left        - PASS (200)
+08. DELETE Created Test Ticket          - PASS (204)
+09. GET Deleted Ticket                  - PASS (404 expected)
+10. POST Invalid Ticket Data            - PASS (422 expected)
+11. GET Unknown Status                  - PASS (400 expected)
+12. POST Call Next for Missing Service  - PASS (404 expected)
+13. GET Unknown API Route               - PASS (404 expected)
+14. Unsupported Method                  - PASS (405 expected)
+
+RESULT
+----------------------------------------
+All 14 requests completed.
+All 27 assertions passed.
+No failed requests or test assertions.
+
+Note: This is a local development test run, not a production
+load test or a simultaneous multi-user concurrency test.
