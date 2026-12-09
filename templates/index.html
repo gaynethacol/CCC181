@@ -11,9 +11,29 @@
     printed-card collection queues at LTO Tubod, Iligan City.
   </p>
 
-  <a href="{{ url_for('join_form') }}"
+  <!--<a href="{{ url_for('join_form') }}"
      class="btn btn-primary btn-lg">
     Join the queue
+  </a> -->
+
+
+
+<div class="d-flex gap-3 flex-wrap mt-4">
+  <a href="{{ url_for('join_form', service_id=1) }}"
+     class="btn btn-primary btn-lg">
+    Application and Testing
   </a>
+
+  <a href="{{ url_for('join_form', service_id=2) }}"
+     class="btn btn-success btn-lg">
+    Printed-Card Collection
+  </a>
+</div>
+
+
+
 </section>
 {% endblock %}
+
+
+
